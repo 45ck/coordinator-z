@@ -40,3 +40,15 @@ jobs:
           cargo test --locked -- --test-threads=2
           cargo run --locked -- demo
           cargo run --locked -- bench "$RUNNER_TEMP/comparison" 10000
+      - name: Compare four matched scripted prompt arms
+        env:
+          GIT_AUTHOR_DATE: "2001-01-01T00:00:00Z"
+          GIT_COMMITTER_DATE: "2001-01-01T00:00:00Z"
+        run: |
+          arms=()
+          for arm in plain tone structure both; do
+            COORD_PROMPT_ARM="$arm" cargo run --locked -- swarm-demo "$RUNNER_TEMP/$arm"
+            arms+=("$RUNNER_TEMP/$arm/run-2")
+          done
+          cargo run --locked -- compare "${arms[@]}" > "$RUNNER_TEMP/contrast.json"
+          jq -e '(.runs | length) == 4 and .integrated_interaction_bps == 0 and .verified_interaction_bps == 0' "$RUNNER_TEMP/contrast.json"

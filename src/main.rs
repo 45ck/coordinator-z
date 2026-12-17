@@ -12,6 +12,7 @@ use std::{
 };
 use wait_timeout::ChildExt;
 mod messages;
+mod motivation;
 mod swarm;
 #[cfg(test)]
 mod tests;
@@ -19,8 +20,10 @@ use messages::prompt;
 
 const GATE: &str = include_str!("../Gate.lean");
 const DIRECTOR: &str = include_str!("../coordinator.toml");
-const VERSION: &str = "CZ3";
-const HELP: &str = r#"Coordinator Z 0.3
+const VERSION: &str = "CZ4";
+const HELP: &str = r#"Coordinator Z 0.4
+coord compare <plain-run> <tone-run> <structure-run> <both-run>
+COORD_PROMPT_ARM selects plain, tone, structure or both (default) for new runs.
 coord discover <repo> "<objective>" <new-directory> [research.json] (read-only Codex draft)
 coord swarm <repo> <trusted-plan.json> <new-run-directory> [max-calls]
 coord swarm-resume <repo> <same-trusted-plan.json> <run-directory> [max-calls]
@@ -51,6 +54,7 @@ fn policy() -> String {
         concat!(
             include_str!("main.rs"),
             include_str!("messages.rs"),
+            include_str!("motivation.rs"),
             include_str!("swarm.rs"),
             include_str!("../Delivery.lean")
         )
@@ -138,6 +142,8 @@ fn digest(root: &Path) -> Result<String> {
 }
 #[derive(Serialize, Deserialize, Debug)]
 struct Manifest {
+    arm: motivation::Arm,
+    trial_budget: usize,
     #[serde(default)]
     contract: Option<String>,
     goal: String,
@@ -146,9 +152,16 @@ struct Manifest {
     policy: String,
 }
 fn create(repo: &Path, goal: &str, out: &Path) -> Result<()> {
-    snapshot(repo, goal, out, None)
+    snapshot(repo, goal, out, None, 0)
 }
-fn snapshot(repo: &Path, goal: &str, out: &Path, contract: Option<String>) -> Result<()> {
+fn snapshot(
+    repo: &Path,
+    goal: &str,
+    out: &Path,
+    contract: Option<String>,
+    trial_budget: usize,
+) -> Result<()> {
+    let arm = motivation::Arm::configured()?;
     ensure!(!goal.trim().is_empty(), "Provide an objective");
     let repo = repo.canonicalize()?;
     ensure!(
@@ -212,6 +225,8 @@ fn snapshot(repo: &Path, goal: &str, out: &Path, contract: Option<String>) -> Re
         "Checkout moved during copy"
     );
     let m = Manifest {
+        arm,
+        trial_budget,
         contract,
         goal: goal.into(),
         base,
@@ -324,6 +339,8 @@ struct Reply {
 }
 #[derive(Serialize, Deserialize, Debug)]
 struct Record {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    coaching: Option<motivation::Decision>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     assignment: Option<swarm::Assignment>,
     hint: String,
@@ -494,9 +511,19 @@ fn run_loop(
 fn run_inner(
     root: &Path,
     budget: usize,
+    call: impl FnMut(&Path, &Cursor, String) -> Result<Reply>,
+    swarm: Option<&mut swarm::Swarm>,
+) -> Result<String> {
+    Ok(execute(root, budget, call, swarm, false)?.status)
+}
+
+fn execute(
+    root: &Path,
+    budget: usize,
     mut call: impl FnMut(&Path, &Cursor, String) -> Result<Reply>,
     mut swarm: Option<&mut swarm::Swarm>,
-) -> Result<String> {
+    comparing: bool,
+) -> Result<motivation::Trial> {
     let root = root.canonicalize()?;
     let lock = File::options()
         .read(true)
@@ -513,6 +540,20 @@ fn run_inner(
         budget == 0 || m.contract.as_deref() == swarm.as_ref().map(|x| x.hash.as_str()),
         "Use swarm-resume with the original trusted plan for a swarm"
     );
+    if swarm.is_some() && budget > 0 {
+        let started = root.join("trial-started");
+        if started.try_exists()? {
+            fs::write(root.join("trial-resumed"), b"not a single-budget trial")?;
+        } else {
+            File::create_new(started)?.write_all(b"single invocation")?;
+        }
+    }
+    if comparing {
+        ensure!(
+            root.join("trial-started").is_file() && !root.join("trial-resumed").try_exists()?,
+            "Compare only single-invocation swarm runs"
+        );
+    }
     let mut previous = sha(&manifest);
     let tree = root.join("candidate");
     let mut gate = Gate::start(&root)?;
@@ -537,6 +578,9 @@ fn run_inner(
                 || c.role == "blocked"
                 || (remaining == 0 && !swarm.as_ref().is_some_and(|s| s.pending()))
             {
+                if c.role == "done" {
+                    motivation::flow(&records, goals.len(), true)?;
+                }
                 let status = if c.role == "done" && m.contract.is_some() {
                     if let Some(s) = swarm.as_mut() {
                         s.release(&root, &m, &records, &goals, &previous)?;
@@ -551,13 +595,27 @@ fn run_inner(
                 } else {
                     "paused"
                 };
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(
-                        &json!({"management":metrics(&records),"release":(status=="released").then(||root.join("release")),"next_cue":c.hint,"status":status,"phase":c.role,"sessions":c.id,"objective":m.goal,"obligations":goals,"candidate":tree,"base":m.base,"digest":expected,"record_hash":previous,"last_report":records.last().map(|r|&r.reply.report)})
-                    )?
-                );
-                return Ok(status.into());
+                let cohort = if comparing {
+                    swarm::cohort(&root, &m)?
+                } else {
+                    goals.len()
+                };
+                let delivery =
+                    motivation::flow(&records, cohort, matches!(status, "released" | "done"))?;
+                if !comparing {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(
+                            &json!({"prompt_arm":m.arm,"delivery":delivery,"management":metrics(&records),"release":(status=="released").then(||root.join("release")),"next_cue":c.hint,"status":status,"phase":c.role,"sessions":c.id,"objective":m.goal,"obligations":goals,"candidate":tree,"base":m.base,"digest":expected,"record_hash":previous,"last_report":records.last().map(|r|&r.reply.report)})
+                        )?
+                    );
+                }
+                return Ok(motivation::Trial {
+                    manifest: m,
+                    status: status.into(),
+                    sessions: records.len(),
+                    delivery,
+                });
             }
             eprintln!(
                 "Session {} | {} | {} | obligation {}/{}",
@@ -587,6 +645,7 @@ fn run_inner(
                 "Read-only candidate changed. Review invalidated"
             );
             let event = Record {
+                coaching: motivation::select(m.arm, &c, &records),
                 assignment,
                 hint: c.hint.clone(),
                 id: c.id + 1,
@@ -607,6 +666,19 @@ fn run_inner(
             event.digest == expected || c.role == "build",
             "Unexpected candidate revision"
         );
+        ensure!(
+            event.coaching == motivation::select(m.arm, &c, &records),
+            "Message policy mismatch"
+        );
+        if !event.reply.goals.is_empty() {
+            let mut seen = std::collections::BTreeSet::new();
+            for g in goals.iter().chain(&event.reply.goals) {
+                ensure!(
+                    seen.insert(g.split_whitespace().collect::<Vec<_>>().join(" ")),
+                    "Duplicate outcome would inflate coverage"
+                );
+            }
+        }
         gate.send(&event)?;
         if !replaying {
             let mut f = File::create_new(next)?;
@@ -630,6 +702,8 @@ fn demo() -> Result<()> {
     fs::create_dir(&dir)?;
     let mut gate = Gate::start(&dir)?;
     let m = Manifest {
+        arm: motivation::Arm::configured()?,
+        trial_budget: 0,
         contract: None,
         goal: "Import a complete order history, even after a restart.".into(),
         base: String::new(),
@@ -697,6 +771,7 @@ fn demo() -> Result<()> {
         };
         goals.extend(added.clone());
         let event = Record {
+            coaching: motivation::select(m.arm, &c, &history),
             assignment: None,
             hint: c.hint,
             id: c.id + 1,
@@ -740,6 +815,7 @@ fn check() -> Result<()> {
     .enumerate()
     {
         gate.send(&Record {
+            coaching: None,
             assignment: None,
             hint: gate.cursor.hint.clone(),
             id: i + 1,
@@ -785,6 +861,7 @@ fn main() -> Result<()> {
     };
     let state = match a.first().map(|s| s.as_str()) {
         Some("check") => return check(),
+        Some("compare") => return motivation::compare(&a[1..]),
         Some("discover") if (4..=5).contains(&a.len()) => {
             return swarm::discover(
                 Path::new(&a[1]),

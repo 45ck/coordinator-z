@@ -39,6 +39,13 @@ resume = "Use swarm-resume with the same checkout, build, original plan and run 
 local_release = "Only released identifies a successful local source handoff under release/source. Inspect release/receipt.json."
 example = "swarm-demo and bench also require Python 3 on PATH."
 
+[motivation]
+guide = "docs/Motivation.rst"
+agent = "coordinator.toml"
+arm = "Set COORD_PROMPT_ARM to plain, tone, structure or both before a new run. Both is the default. Resume preserves the original arm."
+compare = "coord compare ../run-plain ../run-tone ../run-structure ../run-both"
+units = "Conditional delivery rates and factorial interactions use basis points. A null denominator has no rate."
+
 [formal]
 lean = "lean Gate.lean"
 tlc = "java -cp tla2tools.jar tlc2.TLC -workers 1 -config Runtime.cfg Runtime.tla"

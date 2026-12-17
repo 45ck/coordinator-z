@@ -103,6 +103,7 @@ fn gates() -> Result<()> {
     assert!(validate("direct", &reply("built", &[])).is_err());
     let mut gate = Gate::start(&root)?;
     let fake = Record {
+        coaching: None,
         assignment: None,
         hint: "define".into(),
         id: 1,
@@ -248,6 +249,8 @@ fn hard_limit_never_goes_to_a_director() -> Result<()> {
 #[test]
 fn distinct_assignments_and_compact_response_schema() -> Result<()> {
     let m = Manifest {
+        arm: motivation::Arm::Both,
+        trial_budget: 0,
         contract: None,
         goal: "Persist all jobs".into(),
         base: String::new(),
@@ -305,5 +308,28 @@ fn learn_from_previous_fix_without_skipping_any_review() -> Result<()> {
     assert!(!log.iter().any(|(r, _)| r == "direct"));
     assert_eq!(log[4], ("build".into(), 0));
     assert_eq!(&log[11..13], &[("review".into(), 0), ("review".into(), 1)]);
+    Ok(())
+}
+
+#[test]
+fn altered_coaching_is_rejected_on_replay() -> Result<()> {
+    let root = fixture()?.join("run");
+    assert_eq!(
+        run_loop(&root, 2, |_, c, _| {
+            Ok(if c.role == "survey" {
+                reply("ready", &["Persist the queue"])
+            } else {
+                reply("built", &[])
+            })
+        })?,
+        "paused"
+    );
+    let path = root.join("event-000002.json");
+    let mut event: Value = serde_json::from_slice(&fs::read(&path)?)?;
+    assert!(event["coaching"].is_object());
+    event["coaching"] = Value::Null;
+    fs::write(path, serde_json::to_vec(&event)?)?;
+    let err = run_loop(&root, 0, |_, _, _| unreachable!()).unwrap_err();
+    assert!(err.to_string().contains("Message policy mismatch"));
     Ok(())
 }

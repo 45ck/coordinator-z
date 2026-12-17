@@ -503,7 +503,7 @@ impl Swarm {
             let context = json!({"worker":agent.name,"specialty":agent.brief,"scope":owns,"needs":needs,
                 "repo":overview,"targets":self.plan.targets,"prior_art":self.plan.research,"interfaces":self.plan.goals.iter().map(|g|(&g.id,&g.outcome,&g.owns)).collect::<Vec<_>>()});
             let msg = format!(
-                "{}\nOwn the entire user-visible result in your scope. Look for the next real failure beyond the example. Use prior art as hypotheses and test the transfer. Preserve the handoff to adjacent work. Change only the named paths. Remove local build outputs. If outside changes are essential report the boundary.\n{context}",
+                "{}\nRespect the approved interfaces. Treat prior art as evidence to check. Change only the named paths. Remove local build outputs. If outside changes are essential report the boundary.\n{context}",
                 prompt(t.m, &cursor, t.records, t.goals)?
             );
             let job = dir.join(format!("job-{index}"));
@@ -814,7 +814,8 @@ impl Swarm {
         write(
             &stage.join("receipt.json"),
             &json!({"Z":m.goal,"goals":goals,"tests":reports,"record_hash":previous,"contract":self.hash,
-            "policy":m.policy,"evidence":evidence,"metrics":metrics(records)}),
+            "policy":m.policy,"evidence":evidence,"metrics":metrics(records),
+            "prompt_arm":m.arm,"delivery":motivation::flow(records,goals.len(),true)?}),
         )?;
         fs::rename(stage, root.join("release"))?;
         Ok(())
@@ -899,6 +900,18 @@ fn check_copy(
     Ok(result)
 }
 
+pub(super) fn cohort(root: &Path, m: &Manifest) -> Result<usize> {
+    let raw = fs::read(root.join("contract.json"))?;
+    ensure!(
+        m.contract.as_ref() == Some(&sha(&raw)),
+        "Experiment contract changed"
+    );
+    let mut plan: Plan = serde_json::from_slice(&raw)?;
+    plan.validate()?;
+    ensure!(plan.z == m.goal, "Experiment objective changed");
+    Ok(plan.goals.len())
+}
+
 pub fn start(
     repo: &Path,
     plan_file: &Path,
@@ -913,7 +926,7 @@ pub fn start(
     let hash = sha(&raw);
     let repo = repo.canonicalize()?;
     if !resume {
-        snapshot(&repo, &plan.z, root, Some(hash.clone()))?;
+        snapshot(&repo, &plan.z, root, Some(hash.clone()), budget)?;
         fs::write(root.join("contract.json"), &raw)?;
         if !plan.targets.is_empty() {
             let source = root.join("candidate");
@@ -967,7 +980,7 @@ pub fn discover(repo: &Path, z: &str, dir: &Path, sources: Option<&Path>) -> Res
         .map(|p| -> Result<_> { Ok(serde_json::from_slice(&fs::read(p)?)?) })
         .transpose()?
         .unwrap_or_default();
-    snapshot(repo, z, dir, Some("draft-only".into()))?;
+    snapshot(repo, z, dir, Some("draft-only".into()), 0)?;
     let root = dir.canonicalize()?;
     let tree = root.join("candidate");
     let files = inventory(&tree)?;

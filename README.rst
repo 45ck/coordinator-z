@@ -8,6 +8,16 @@ original objective in view across fresh sessions. The default mode is serial.
 Swarm mode dispatches independent builders in parallel and gates a local
 source release with Lean, executable tests and optional measurement targets.
 
+New in 0.4
+----------
+
+The `Rust coaching policy <src/motivation.rs>`_ chooses builder guidance
+using earlier review outcomes. It records each decision and recomputes it
+on replay. Run ``coord demo`` to see the messages. Use ``coord status`` to
+inspect the delivery funnel and ``coord compare`` to compare four matched
+swarm runs. See the `mathematical model and experiment <docs/Motivation.rst>`_
+and the `coordinator agent definition <coordinator.toml>`_.
+
 New in 0.3
 ----------
 
