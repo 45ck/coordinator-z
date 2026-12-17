@@ -7,6 +7,9 @@ isolation = "Use trusted inputs and an isolated low-privilege account without wr
 snapshot = "Use the root of a clean Git checkout with UTF-8 paths, regular files and no submodules, symlinks or reparse points. The candidate contains tracked working files only, without Git metadata or ignored dependencies. Use a new directory outside the repository under an existing parent."
 
 [examples]
+swarm_demo = '.\Coordinator.ps1 swarm-demo ..\orders-run'
+discover = '.\Coordinator.ps1 discover ..\Example "Recover each order once" ..\study'
+swarm = '.\Coordinator.ps1 swarm ..\Example ..\study\draft.json ..\delivery 32'
 demo = '.\Coordinator.ps1 demo'
 check = '.\Coordinator.ps1 check'
 run = '.\Coordinator.ps1 run ..\Example "Specify the required user outcome and constraints here" ..\Example-run-01'
@@ -15,12 +18,12 @@ resume = '.\Coordinator.ps1 resume ..\Example-run-01 32'
 portable = "Run coord.exe directly with the same arguments, or rebuild with cargo build --release --locked. Cargo test requires Lean. The TOML role is included at compile time. Using a role file alone omits enforcement."
 
 [semantics]
-trigger = "run and resume invoke fresh Codex sessions and may incur usage charges. The default call budget is 32 per invocation. No timer, permanent service or global install."
-controller = "Rust selects one session at a time. Only builds request workspace-write. Planning and redirection run read-only in an empty directory with the shell feature off. The CLI and host supply sandboxing. The Lean gate validates state transitions after each response."
+trigger = "Live runs, discovery and swarm commands invoke fresh Codex sessions and may incur usage charges. The default call budget is 32 per invocation. No timer, permanent service or global install."
+controller = "Serial mode selects one session at a time. Swarms use bounded concurrent builds, separate copies and serialized integration. Only builds request workspace-write. Planning and redirection run read-only in an empty directory with the shell feature off. The CLI and host supply sandboxing. The Lean gate validates state transitions after each response."
 review = "Reviews and audit request read-only sandboxes. Checks needing writes can block. Each role uses a new CLI session, potentially with the same account and model. A session ID represents one call in this run."
 artifacts = "candidate holds the proposed files. manifest.json fixes the objective and baseline. event-*.json records verdicts, SHA-256 and the predecessor hash. Logs can contain private information. Protect the run directory. Hashes do not authenticate an untrusted local writer."
 scope = "The gate constrains the dispatch and acceptance protocol. Codex assessments are reports. Supply trusted project-specific checkers and isolation before relying on semantic correctness or external side effects."
-release = "A done result applies to the recorded snapshot only. Compare the candidate to the recorded Git base before adopting changes. Source drift is not watched. No automatic merge, push or deployment."
+release = "A done result applies to the recorded snapshot only. Compare the candidate to the recorded Git base before adopting changes. Source drift is not watched. Swarm mode merges locally, then checks the Git base and working tree at release. No source push or deployment."
 timeout = "Default 1800 seconds per call, set COORD_TIMEOUT to change. Check for surviving child processes on timeout. A modified candidate without a matching event invalidates replay. Preserve it and use a new run if needed."
 
 [exit]
@@ -28,6 +31,13 @@ timeout = "Default 1800 seconds per call, set COORD_TIMEOUT to change. Check for
 "1" = "Controller error, gate denial or candidate mismatch. Inspect logs before resuming."
 "2" = "Blocked. Inspect last_report. Resolve the blocker and begin a fresh run."
 "3" = "Budget exhausted. Resume the same run to continue."
+
+[swarm]
+guide = "docs/Swarm.rst"
+trust = "Run only trusted plans on disposable isolated hosts. Host commands can execute modified repository code outside the Codex sandbox. Inspect discovery drafts first."
+resume = "Use swarm-resume with the same checkout, build, original plan and run directory."
+local_release = "Only released identifies a successful local source handoff under release/source. Inspect release/receipt.json."
+example = "swarm-demo and bench also require Python 3 on PATH."
 
 [formal]
 lean = "lean Gate.lean"

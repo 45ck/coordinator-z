@@ -12,14 +12,21 @@ use std::{
 };
 use wait_timeout::ChildExt;
 mod messages;
+mod swarm;
 #[cfg(test)]
 mod tests;
 use messages::prompt;
 
 const GATE: &str = include_str!("../Gate.lean");
 const DIRECTOR: &str = include_str!("../coordinator.toml");
-const VERSION: &str = "CZ2";
-const HELP: &str = r#"Coordinator Z 0.2
+const VERSION: &str = "CZ3";
+const HELP: &str = r#"Coordinator Z 0.3
+coord discover <repo> "<objective>" <new-directory> [research.json] (read-only Codex draft)
+coord swarm <repo> <trusted-plan.json> <new-run-directory> [max-calls]
+coord swarm-resume <repo> <same-trusted-plan.json> <run-directory> [max-calls]
+coord swarm-demo <new-directory> (offline parallel example)
+coord bench <new-directory> [lines] (offline synthetic comparison)
+Swarm runs trusted plan commands on the host. Use a disposable isolated machine.
 coord run <clean-git-repo> "<objective>" <new-run-directory> [max-calls]
 coord resume <run-directory> [max-calls]
 coord status <run-directory>
@@ -27,8 +34,8 @@ coord check
 coord demo      (offline example, requires Lean only)
 
 Use an empty new location outside the repo. The default per-invocation limit is
-32 Codex sessions. A paused run can be resumed. Only 'run' and 'resume' dispatch
-Codex. Review the candidate folder before applying any result. Nothing is merged.
+32 Codex sessions. A paused run can be resumed. Live runs and swarms dispatch
+Codex. Swarms merge isolated changes locally. Source checkouts remain untouched.
 Use COORD_CODEX and COORD_LEAN to specify absolute executable paths.
 COORD_TIMEOUT sets the timeout in seconds per call, default 1800.
 Use a trusted isolated machine with no ambient write connectors. Sessions can incur
@@ -41,7 +48,12 @@ fn sha(data: impl AsRef<[u8]>) -> String {
 fn policy() -> String {
     sha(format!(
         "{VERSION}{GATE}{DIRECTOR}{}",
-        concat!(include_str!("main.rs"), include_str!("messages.rs"))
+        concat!(
+            include_str!("main.rs"),
+            include_str!("messages.rs"),
+            include_str!("swarm.rs"),
+            include_str!("../Delivery.lean")
+        )
     ))
 }
 fn exe(key: &str, base: &str) -> PathBuf {
@@ -126,12 +138,17 @@ fn digest(root: &Path) -> Result<String> {
 }
 #[derive(Serialize, Deserialize, Debug)]
 struct Manifest {
+    #[serde(default)]
+    contract: Option<String>,
     goal: String,
     base: String,
     initial: String,
     policy: String,
 }
 fn create(repo: &Path, goal: &str, out: &Path) -> Result<()> {
+    snapshot(repo, goal, out, None)
+}
+fn snapshot(repo: &Path, goal: &str, out: &Path, contract: Option<String>) -> Result<()> {
     ensure!(!goal.trim().is_empty(), "Provide an objective");
     let repo = repo.canonicalize()?;
     ensure!(
@@ -195,6 +212,7 @@ fn create(repo: &Path, goal: &str, out: &Path) -> Result<()> {
         "Checkout moved during copy"
     );
     let m = Manifest {
+        contract,
         goal: goal.into(),
         base,
         initial: digest(&tree)?,
@@ -306,6 +324,8 @@ struct Reply {
 }
 #[derive(Serialize, Deserialize, Debug)]
 struct Record {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    assignment: Option<swarm::Assignment>,
     hint: String,
     id: usize,
     role: String,
@@ -374,9 +394,17 @@ fn metrics(records: &[Record]) -> Value {
     "continuations":records.iter().filter(|r|r.hint=="continue").count()})
 }
 fn dispatch(root: &Path, c: &Cursor, request: String) -> Result<Reply> {
+    dispatch_json(root, c, request, schema(&c.role))
+}
+fn dispatch_json<T: serde::de::DeserializeOwned>(
+    root: &Path,
+    c: &Cursor,
+    request: String,
+    spec: Value,
+) -> Result<T> {
     let id = c.id + 1;
     let schema_path = root.join(format!("schema-{id}.json"));
-    fs::write(&schema_path, serde_json::to_vec(&schema(&c.role))?)?;
+    fs::write(&schema_path, serde_json::to_vec(&spec)?)?;
     let mut cmd = Command::new(exe("COORD_CODEX", "codex"));
     let management = matches!(c.role.as_str(), "plan" | "direct");
     let cwd = root.join(if management { "director" } else { "candidate" });
@@ -458,7 +486,16 @@ fn dispatch(root: &Path, c: &Cursor, request: String) -> Result<Reply> {
 fn run_loop(
     root: &Path,
     budget: usize,
+    call: impl FnMut(&Path, &Cursor, String) -> Result<Reply>,
+) -> Result<String> {
+    run_inner(root, budget, call, None)
+}
+
+fn run_inner(
+    root: &Path,
+    budget: usize,
     mut call: impl FnMut(&Path, &Cursor, String) -> Result<Reply>,
+    mut swarm: Option<&mut swarm::Swarm>,
 ) -> Result<String> {
     let root = root.canonicalize()?;
     let lock = File::options()
@@ -472,6 +509,10 @@ fn run_loop(
     let manifest = fs::read(root.join("manifest.json"))?;
     let m: Manifest = serde_json::from_slice(&manifest)?;
     ensure!(m.policy == policy(), "Controller version mismatch");
+    ensure!(
+        budget == 0 || m.contract.as_deref() == swarm.as_ref().map(|x| x.hash.as_str()),
+        "Use swarm-resume with the original trusted plan for a swarm"
+    );
     let mut previous = sha(&manifest);
     let tree = root.join("candidate");
     let mut gate = Gate::start(&root)?;
@@ -492,8 +533,20 @@ fn run_loop(
                 "Candidate changed outside an accepted session. Evidence invalidated. Preserve it and start a new run"
             );
             ensure!(goals.len() == c.n, "Goal count mismatch");
-            if c.role == "done" || c.role == "blocked" || remaining == 0 {
-                let status = if matches!(c.role.as_str(), "done" | "blocked") {
+            if c.role == "done"
+                || c.role == "blocked"
+                || (remaining == 0 && !swarm.as_ref().is_some_and(|s| s.pending()))
+            {
+                let status = if c.role == "done" && m.contract.is_some() {
+                    if let Some(s) = swarm.as_mut() {
+                        s.release(&root, &m, &records, &goals, &previous)?;
+                        "released"
+                    } else if swarm::released(&root, &expected, &previous)? {
+                        "released"
+                    } else {
+                        "audited"
+                    }
+                } else if matches!(c.role.as_str(), "done" | "blocked") {
                     c.role.as_str()
                 } else {
                     "paused"
@@ -501,12 +554,11 @@ fn run_loop(
                 println!(
                     "{}",
                     serde_json::to_string_pretty(
-                        &json!({"management":metrics(&records),"next_cue":c.hint,"status":status,"phase":c.role,"sessions":c.id,"objective":m.goal,"obligations":goals,"candidate":tree,"base":m.base,"digest":expected,"record_hash":previous,"last_report":records.last().map(|r|&r.reply.report)})
+                        &json!({"management":metrics(&records),"release":(status=="released").then(||root.join("release")),"next_cue":c.hint,"status":status,"phase":c.role,"sessions":c.id,"objective":m.goal,"obligations":goals,"candidate":tree,"base":m.base,"digest":expected,"record_hash":previous,"last_report":records.last().map(|r|&r.reply.report)})
                     )?
                 );
                 return Ok(status.into());
             }
-            remaining -= 1;
             eprintln!(
                 "Session {} | {} | {} | obligation {}/{}",
                 c.id + 1,
@@ -515,7 +567,19 @@ fn run_loop(
                 (c.index + 1).min(c.n),
                 c.n
             );
-            let reply = call(&root, &c, prompt(&m, &c, &records, &goals)?)?;
+            let (reply, assignment) = if let Some(s) = swarm.as_mut() {
+                s.advance(swarm::Turn {
+                    root: &root,
+                    m: &m,
+                    c: &c,
+                    records: &records,
+                    goals: &goals,
+                    remaining: &mut remaining,
+                })?
+            } else {
+                remaining -= 1;
+                (call(&root, &c, prompt(&m, &c, &records, &goals)?)?, None)
+            };
             validate(&c.role, &reply)?;
             let after = digest(&tree)?;
             ensure!(
@@ -523,6 +587,7 @@ fn run_loop(
                 "Read-only candidate changed. Review invalidated"
             );
             let event = Record {
+                assignment,
                 hint: c.hint.clone(),
                 id: c.id + 1,
                 role: c.role.clone(),
@@ -565,6 +630,7 @@ fn demo() -> Result<()> {
     fs::create_dir(&dir)?;
     let mut gate = Gate::start(&dir)?;
     let m = Manifest {
+        contract: None,
         goal: "Import a complete order history, even after a restart.".into(),
         base: String::new(),
         initial: String::new(),
@@ -631,6 +697,7 @@ fn demo() -> Result<()> {
         };
         goals.extend(added.clone());
         let event = Record {
+            assignment: None,
             hint: c.hint,
             id: c.id + 1,
             role: c.role,
@@ -673,6 +740,7 @@ fn check() -> Result<()> {
     .enumerate()
     {
         gate.send(&Record {
+            assignment: None,
             hint: gate.cursor.hint.clone(),
             id: i + 1,
             role: role.to_string(),
@@ -717,6 +785,30 @@ fn main() -> Result<()> {
     };
     let state = match a.first().map(|s| s.as_str()) {
         Some("check") => return check(),
+        Some("discover") if (4..=5).contains(&a.len()) => {
+            return swarm::discover(
+                Path::new(&a[1]),
+                &a[2],
+                Path::new(&a[3]),
+                a.get(4).map(Path::new),
+            );
+        }
+        Some("swarm" | "swarm-resume") if (4..=5).contains(&a.len()) => swarm::start(
+            Path::new(&a[1]),
+            Path::new(&a[2]),
+            Path::new(&a[3]),
+            limit(4)?,
+            a[0] == "swarm-resume",
+            dispatch,
+        )?,
+        Some("swarm-demo") if a.len() == 2 => return swarm::demo(Path::new(&a[1]), 0, false),
+        Some("bench") if (2..=3).contains(&a.len()) => {
+            return swarm::demo(
+                Path::new(&a[1]),
+                a.get(2).map(|n| n.parse()).transpose()?.unwrap_or(10000),
+                true,
+            );
+        }
         Some("demo") => return demo(),
         Some("run") if (4..=5).contains(&a.len()) => {
             let n = limit(4)?;

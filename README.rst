@@ -4,7 +4,28 @@ Coordinator Z
 A Rust controller for Codex CLI with an executable Lean 4 policy.
 Give it a user outcome **Z**. A survey identifies what works today **Y**.
 Specialists choose and revise the work **X**. The controller keeps the
-original objective in view across fresh, sequential sessions.
+original objective in view across fresh sessions. The default mode is serial.
+Swarm mode dispatches independent builders in parallel and gates a local
+source release with Lean, executable tests and optional measurement targets.
+
+New in 0.3
+----------
+
+Read the `swarm guide <docs/Swarm.rst>`_ or run the offline example with
+Git, Python 3 and Lean 4.19.0 installed::
+
+    cargo run --locked --release -- swarm-demo ../orders-run
+
+The example launches two independent producers, catches a broken handoff
+that the scripted reviewers miss and ships the repaired CLI locally.
+For live work, discover drafts a plan from your outcome and a Git snapshot.
+Inspect every command before running swarm. It executes host commands
+outside the Codex sandbox. Use a trusted plan and an isolated machine.
+
+See the `example contract <examples/orders.json>`_, the
+`research and design choices <examples/research.json>`_ and the field guides
+on `adaptive management <docs/guides/01-Adaptive-management.pdf>`_ and
+`completion evidence <docs/guides/02-Completion-and-evidence.pdf>`_.
 
 Try it offline
 --------------
@@ -19,8 +40,8 @@ failure goes straight to the builder. When that fix fails again, the director
 steps in. The demo runs the actual Lean gate with scripted replies. It needs
 no API key or Codex account.
 
-Use your own repository
------------------------
+Serial mode on your repository
+------------------------------
 
 Install and sign into Codex CLI. Set COORD_CODEX if necessary. Run only with
 trusted repositories in an isolated environment without privileged hooks,
@@ -66,17 +87,20 @@ history supplies feedback locally and never trains a shared model.
 Verification
 ------------
 
-Run the Rust suite and the two bounded models from the repository root::
+Run the Rust suite and the bounded models from the repository root::
 
     cargo test --locked
     lean Gate.lean
+    lean Delivery.lean
+    java -cp /path/to/tla2tools.jar tlc2.TLC -config Delivery.cfg Delivery.tla
     java -cp /path/to/tla2tools.jar tlc2.TLC -config Runtime.cfg Runtime.tla
     java -cp /path/to/tla2tools.jar tlc2.TLC -config AdaptiveManagement.cfg AdaptiveManagement.tla
 
 Gate.lean runs for every transition. Runtime.tla models the session protocol.
 AdaptiveManagement.tla isolates one class of feedback. The formal directory
-contains a wider, abstract model of a concurrent organisation. The actual
-controller runs one session at a time. The standalone TOML role alone cannot
+contains a wider, abstract model of a concurrent organisation. Delivery.tla checks allocation,
+freshness and conditional progress for a small swarm. The controller
+serializes integration decisions and reviews in both modes. The standalone TOML role alone cannot
 enforce the protocol.
 
 Trust the host, sandbox and evidence sources only to the extent independently

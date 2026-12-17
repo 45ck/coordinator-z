@@ -103,6 +103,7 @@ fn gates() -> Result<()> {
     assert!(validate("direct", &reply("built", &[])).is_err());
     let mut gate = Gate::start(&root)?;
     let fake = Record {
+        assignment: None,
         hint: "define".into(),
         id: 1,
         role: "audit".into(),
@@ -247,6 +248,7 @@ fn hard_limit_never_goes_to_a_director() -> Result<()> {
 #[test]
 fn distinct_assignments_and_compact_response_schema() -> Result<()> {
     let m = Manifest {
+        contract: None,
         goal: "Persist all jobs".into(),
         base: String::new(),
         initial: String::new(),

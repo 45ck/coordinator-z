@@ -1,0 +1,32 @@
+[
+  {
+    "source": "https://robotics.usc.edu/~gerkey/research/mrta.html",
+    "finding": "Robot assignment can be revisited as observations about the task and workers change.",
+    "transfer": "Rescore qualified profiles after the first independent verdict on each build. Compare assignments at fixed call budgets."
+  },
+  {
+    "source": "https://research.google/blog/towards-a-science-of-scaling-agent-systems-when-and-why-agent-systems-work/",
+    "finding": "Parallelizable and sequential tasks respond differently to additional agents.",
+    "transfer": "Require completed prerequisites and disjoint write scopes within a wave. Compare width one with width two on identical inputs."
+  },
+  {
+    "source": "https://aider.chat/docs/repomap.html",
+    "finding": "Repository context can be ranked to fit a limited model input.",
+    "transfer": "Keep the full path inventory on disk. Send the largest components and frequent co-changes as bounded hints for inspection."
+  },
+  {
+    "source": "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue",
+    "finding": "A merge queue checks changes together with the updated branch and preceding changes.",
+    "transfer": "Check writes against their base, re-review the integrated tree and withhold the local release on source drift."
+  },
+  {
+    "source": "https://sre.google/workbook/canarying-releases/",
+    "finding": "Evaluating a change on a limited deployment informs broader rollout decisions.",
+    "transfer": "Before handing off a source snapshot, exercise a user journey on a separate copy. A smoke test gives no production traffic evidence."
+  },
+  {
+    "source": "https://arxiv.org/abs/2509.16941",
+    "finding": "Long-horizon engineering tasks can require interacting changes across multiple files.",
+    "transfer": "Measure task outcomes using realistic held-out work before claiming improvements in live agent quality. File volume tests only measure controller overhead."
+  }
+]
