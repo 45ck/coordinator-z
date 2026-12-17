@@ -1,0 +1,16 @@
+[package]
+name = "coord"
+version = "0.2.0"
+license = "MIT"
+rust-version = "1.89"
+description = "Coordinate outcome-driven Codex sessions with a Lean runtime gate"
+repository = "https://github.com/45ck/coordinator-z"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+wait-timeout = "0.2"

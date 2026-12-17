@@ -1,0 +1,16 @@
+/target/
+/coord.exe
+/lean.local
+/states/
+*.olean
+*.log
+*.jar
+*.exe
+*.zip
+**/candidate/
+**/director/
+**/event-*.json
+**/manifest.json
+**/reply-*.json
+**/schema-*.json
+.env*

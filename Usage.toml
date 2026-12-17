@@ -1,0 +1,37 @@
+# Reference for the packaged launcher. Changing this file does not change policy.
+[requirements]
+host = "Windows x64, PowerShell 7, Git, signed-in Codex CLI, Lean 4.19.0"
+codex_tested_version = "0.167.0 (installed CLI check, scripted process for full workflow)"
+runtime = "Set COORD_LEAN and COORD_CODEX to absolute executable paths if missing from PATH."
+isolation = "Use trusted inputs and an isolated low-privilege account without write connectors, ambient credentials for external services, or dangerous hooks. Review the host configuration before a live run."
+snapshot = "Use the root of a clean Git checkout with UTF-8 paths, regular files and no submodules, symlinks or reparse points. The candidate contains tracked working files only, without Git metadata or ignored dependencies. Use a new directory outside the repository under an existing parent."
+
+[examples]
+demo = '.\Coordinator.ps1 demo'
+check = '.\Coordinator.ps1 check'
+run = '.\Coordinator.ps1 run ..\Example "Specify the required user outcome and constraints here" ..\Example-run-01'
+status = '.\Coordinator.ps1 status ..\Example-run-01'
+resume = '.\Coordinator.ps1 resume ..\Example-run-01 32'
+portable = "Run coord.exe directly with the same arguments, or rebuild with cargo build --release --locked. Cargo test requires Lean. The TOML role is included at compile time. Using a role file alone omits enforcement."
+
+[semantics]
+trigger = "run and resume invoke fresh Codex sessions and may incur usage charges. The default call budget is 32 per invocation. No timer, permanent service or global install."
+controller = "Rust selects one session at a time. Only builds request workspace-write. Planning and redirection run read-only in an empty directory with the shell feature off. The CLI and host supply sandboxing. The Lean gate validates state transitions after each response."
+review = "Reviews and audit request read-only sandboxes. Checks needing writes can block. Each role uses a new CLI session, potentially with the same account and model. A session ID represents one call in this run."
+artifacts = "candidate holds the proposed files. manifest.json fixes the objective and baseline. event-*.json records verdicts, SHA-256 and the predecessor hash. Logs can contain private information. Protect the run directory. Hashes do not authenticate an untrusted local writer."
+scope = "The gate constrains the dispatch and acceptance protocol. Codex assessments are reports. Supply trusted project-specific checkers and isolation before relying on semantic correctness or external side effects."
+release = "A done result applies to the recorded snapshot only. Compare the candidate to the recorded Git base before adopting changes. Source drift is not watched. No automatic merge, push or deployment."
+timeout = "Default 1800 seconds per call, set COORD_TIMEOUT to change. Check for surviving child processes on timeout. A modified candidate without a matching event invalidates replay. Preserve it and use a new run if needed."
+
+[exit]
+"0" = "Successful check, status read or accepted candidate. Inspect status in the JSON."
+"1" = "Controller error, gate denial or candidate mismatch. Inspect logs before resuming."
+"2" = "Blocked. Inspect last_report. Resolve the blocker and begin a fresh run."
+"3" = "Budget exhausted. Resume the same run to continue."
+
+[formal]
+lean = "lean Gate.lean"
+tlc = "java -cp tla2tools.jar tlc2.TLC -workers 1 -config Runtime.cfg Runtime.tla"
+adaptive = "java -cp tla2tools.jar tlc2.TLC -workers 1 -config AdaptiveManagement.cfg AdaptiveManagement.tla"
+bound = "TLC 2.19. AdaptiveManagement checks 12 observations. Runtime checks up to 14 session transitions and three obligations per trace. These bounds apply only to model checking."
+trust = "The Rust host, actor assignment, privilege boundaries, accurate observations and correspondence between code and the finite TLA+ model remain assumptions."

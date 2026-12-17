@@ -1,0 +1,36 @@
+name: Check Coordinator Z
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Set up Lean and TLC
+        run: |
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/lean.tar.zst" https://github.com/leanprover/lean4/releases/download/v4.19.0/lean-4.19.0-linux.tar.zst
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/lean-4.19.0-linux/bin" >> "$GITHUB_PATH"
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/tla2tools.jar" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $RUNNER_TEMP/tla2tools.jar" | sha256sum -c -
+      - name: Check Lean and TLA+
+        run: |
+          lean Gate.lean
+          lean formal/CoordinatorZ.lean
+          for mod in AdaptiveManagement Runtime; do
+            java -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC -workers 1 -config "$mod.cfg" "$mod.tla"
+          done
+          cd formal
+          for cfg in *.cfg; do
+            java -cp "$RUNNER_TEMP/tla2tools.jar" tlc2.TLC -workers 1 -config "$cfg" Cases.tla
+          done
+      - name: Build and exercise offline
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked -- --test-threads=2
+          cargo run --locked -- demo
